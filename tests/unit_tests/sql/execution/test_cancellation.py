@@ -16,6 +16,8 @@
 # under the License.
 """Execution-owner hooks must leave ordinary SQLAlchemy execution unchanged."""
 
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, ExitStack, nullcontext
 from typing import Any
@@ -163,3 +165,29 @@ def test_engine_admits_before_opening_a_connection() -> None:
         stack.callback(engine.dispose)
         with cancellation.cancellable_engine(Mock(), engine, None, None):
             admit.assert_called_once_with()
+
+
+def test_listeners_registered_at_app_init() -> None:
+    """App init registers the Engine listeners eagerly, not on first query.
+
+    Runs in a fresh interpreter because the module is already imported here.
+    """
+    code = """
+import sys
+from unittest.mock import Mock
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+from superset.initialization import SupersetAppInitializer
+
+name = "superset.sql.execution.cancellation"
+assert name not in sys.modules
+SupersetAppInitializer(Mock()).setup_cancellation_listeners()
+cancellation = sys.modules[name]
+for hook, fn in (
+    ("before_cursor_execute", cancellation._before_cursor_execute),
+    ("after_cursor_execute", cancellation._after_cursor_execute),
+    ("handle_error", cancellation._handle_error),
+):
+    assert event.contains(Engine, hook, fn), hook
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603

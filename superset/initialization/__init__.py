@@ -1489,6 +1489,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         # ``init_app``, so the ``Session`` import has already been
         # initialised by the time we get here.
         self.setup_soft_delete_listener()
+        self.setup_cancellation_listeners()
         self.post_init()
 
     def set_db_default_isolation(self) -> None:
@@ -1828,6 +1829,19 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         if not event.contains(Session, "do_orm_execute", _add_soft_delete_filter):
             event.listen(Session, "do_orm_execute", _add_soft_delete_filter)
+
+    def setup_cancellation_listeners(self) -> None:
+        """Register the warehouse-cancellation listeners on ``Engine`` eagerly.
+
+        ``superset.sql.execution.cancellation`` attaches listeners to the
+        SQLAlchemy ``Engine`` *class* (process-wide) as an import side effect.
+        All other importers are function-local, so without this the first
+        request/task in each worker would register them lazily while other
+        threads are iterating the same listener collection, which can raise
+        ``RuntimeError: deque mutated during iteration``. Importing it once at
+        startup, before any request is served, avoids that race.
+        """
+        from superset.sql.execution import cancellation  # noqa: F401
 
     def configure_wtf(self) -> None:
         if self.config["WTF_CSRF_ENABLED"]:
